@@ -7,12 +7,12 @@ Target analyzed: `mv1_sys_v182.zip` (`MV1_UPA_up.bin`, System Program **v1.82**,
 ## 1. Update Package & Container Format
 
 1. **`mv1_sys_v182.zip`** contains a single uncompressed file: **`MV1_UPA_up.bin`** (20,592,640 bytes).
-2. **`MV1_UPA_up.bin`** is a standard **POSIX TAR archive** containing 4 partition images under `./_tmp/`:
+2. **`MV1_UPA_up.bin`** is a standard **GNU TAR archive** containing 4 partition images under `./_tmp/`:
 
 | File | Size (bytes) | Role | Protection / Encoding | Outer Checksum |
 |---|---:|---|---|---|
-| `DD003_C0A_up.bin` | 3,810,704 (`0x3a2590`) | **CORE0 Application** (`App1_Main`: UI, Sequencer, SD/USB, Song Studio) | **Encrypted** (64-bit block cipher in ECB mode; 0x60-byte cleartext header) | IEEE CRC-32 (`0:-52`) |
-| `DD003_C0C_up.bin` | 8,388,576 (`0x7fffe0`) | **CORE0 Content** (QSPI flash bank: 3,881 preset tones + 147 drum kits + drum insts) | **Plaintext** QSPI filesystem | IEEE CRC-32 (`0:-52`) |
+| `DD003_C0A_up.bin` | 3,810,704 (`0x3a2590`) | **CORE0 Application** (`App1_Main`: UI, Sequencer, SD/USB, Song Studio) | **Encrypted** (64-bit block cipher in ECB mode; `0x60`-byte cleartext header) | IEEE CRC-32 (`0:-52`) |
+| `DD003_C0C_up.bin` | 8,388,576 (`0x7fffe0`) | **CORE0 Content** (QSPI flash bank: 3,881 preset tones + 147 drum kits + 833 drum insts) | **Plaintext** QSPI filesystem | IEEE CRC-32 (`0:-52`) |
 | `DD003_C1A_up.bin` | 4,194,144 (`0x3fff60`) | **CORE1 Application** (ZEN-Core / BMC sound engine: `idm1.bin` + `sdram1.bin`) | **Plaintext** QSPI filesystem (unencrypted ARM Cortex-M machine code) | IEEE CRC-32 (`0:-52`) |
 | `DD003_C1C_up.bin` | 4,194,144 (`0x3fff60`) | **CORE1 Content** (Wave ROM info, SPF/WPF wave & sample tables, metronome) | **Plaintext** QSPI filesystem | IEEE CRC-32 (`0:-52`) |
 
@@ -45,48 +45,47 @@ No asymmetric cryptographic signature (RSA/ECDSA) is present in the outer TAR or
 
 The MV-1 (`DD003`) shares its core platform with the **MC-707 / MC-101 (`RPG68`)** and **AX-Edge (`KY022`)**, built around Roland's proprietary **BMC (Behavior Modeling Core)** custom SoC (`RolandVDN_BMC`, DSP lineage `ESC11`):
 
-```
-                    +-------------------------------------------+
-                    |         Roland BMC SoC (DD003)            |
-                    |                                           |
-  UI / Pads / LCD   |  +-------------+        +--------------+  |
-  SD / USB / MIDI <-+->|    CORE0    |<======>|    CORE1     |  |
-  Sequencer / Song  |  | (App1_Main) | CORE   | ARM Cortex-M |  |
-                    |  | 0x60000000  |  Box   | IDM:0x0110.. |  |
-                    |  +-------------+ (IPC/  | SDR:0x6180.. |  |
-                    |                  UMDW)  +------+-------+  |
-                    |                                |          |
-                    |        +-----------------------+-------+  |
-                    |        v                               v  |
-                    |  +----------+   +---+   +---+   +---+     |
-                    |  | Renderer |-->|DSP|-->|DSP|-->|DSP|     |
-                    |  | (WaveROM |   | 0 |   | 2 |   | 4 |     |
-                    |  |  + User  |   +---+   +---+   +---+     |
-                    |  | Samples) |   +---+   +---+   +---+     |
-                    |  |          |   |DSP|   |DSP|   |DSP|->L/R|
-                    |  +----------+   | 1 |   | 3 |   | 5 |     |
-                    |        ^        +---+   +---+   +---+     |
-                    |        |              |                   |
-                    |  [Wave ROMs]       [ERAM]  [PDMAC / MDSP] |
-                    +-------------------------------------------+
+```mermaid
+flowchart LR
+    EXT["UI / Pads / LCD\nSD / USB / MIDI"] <--> CORE0["CORE0 (App1_Main)\nSDRAM 0x60000000"]
+
+    subgraph BMC["Roland BMC SoC (DD003 / ESC11)"]
+        CORE0 <-->|"CORE Box IPC\n(0x4003c000 / UMDW)"| CORE1["CORE1 (ARM Cortex-M + FPU)\nIDM 0x01100000\nSDRAM 0x61800000"]
+        CORE1 --> REND["Hardware Renderer\n(Wave ROM + User Samples)"]
+        CORE1 --> DSP_CTRL["CBmcDspMgr / CFSPDrv\n+ PDMAC + MDSP"]
+        WROM["Wave ROM\n(WAVE 000 / 001)"] --> REND
+
+        subgraph DSP_CHAIN["6-DSP Audio Pipeline + ERAM"]
+            DSP0["DSP 0"] --> DSP2["DSP 2"] --> DSP4["DSP 4"]
+            DSP1["DSP 1"] --> DSP3["DSP 3"] --> DSP5["DSP 5"]
+            ERAM["ERAM (Effect RAM)"] --- DSP2
+            ERAM --- DSP3
+        end
+
+        REND --> DSP0
+        REND --> DSP1
+        DSP_CTRL -.-> DSP_CHAIN
+        DSP4 --> OUT["L / R Audio Out"]
+        DSP5 --> OUT
+    end
 ```
 
 ---
 
 ## 3. CORE1 (`DD003_C1A_up.bin`) — Plaintext ZEN-Core / BMC Firmware
 
-CORE1 is **100% unencrypted** ARM Thumb-2 code compiled with **ARM Compiler 5 (`armcc` / `armlink`)** with C++ RTTI intact (**583 C++ classes** discovered).
+CORE1 is **100% unencrypted** ARM Thumb-2 code compiled with **ARM Compiler 5 (`armcc` / `armlink`)** with C++ RTTI intact (**577 C++ classes** recovered).
 
 ### Memory Map (Derived from Vector Table & Scatter-Load Table)
 | Region | Address Range | Contents |
 |---|---|---|
 | **IDM / ITCM** (`idm1.bin`) | `0x01100000` – `0x0113c188` (246 KB) | Cortex-M vector table (`Reset_Handler=0x01100dd5`), time-critical DSP/Renderer/BMC drivers (`CBmcDspMgr`), RTOS hooks |
 | **Internal SRAM** | `0x20000000` – `0x200a8ad4` (~675 KB) | `.data` (`0x20080000`), `.bss` (`0x200853b8`), Initial MSP (`0x200a81d8`) |
-| **IPC / Peripheral SRAM** | `0x40048000` (`0x250` bytes zero-init) | Shared peripheral/IPC control block |
-| **SoC / BMC MMIO** | `0x40000000`+, `0x68000000`+, `0x80000000`+ | BMC registers, DSP/Renderer control, Wave Bus, PDMAC, QSPI |
+| **IPC / Peripheral SRAM** | `0x40048000` (`0x250` bytes zero-init) | Shared peripheral/IPC control block (`CORE Box` registers at `0x4003c000`) |
+| **SoC / BMC MMIO** | `0x40000000`+, `0x68000000`+, `0x80000000`+ | BMC registers, DSP/Renderer control, Wave Bus, PDMAC (`0x40031000`), QSPI |
 | **CORE0 SDRAM** | `0x60000000` – `0x617fffff` (24 MB) | CORE0 application code & RAM |
 | **CORE1 SDRAM** (`sdram1.bin`) | `0x61800000` – `0x61ffffff` (8 MB) | Code + RO data (`0x61800000`–`0x61b783a0`), runtime heap/data (`0x61c00000`–`0x61fffffc`) |
-| **Cortex-M SCS** | `0xe0000000`+, `0xe0043000` | NVIC, SysTick, SCB, FPU/MPU/Trace |
+| **Cortex-M SCS** | `0xe0000000`+, `0xe0043000` | NVIC, SysTick, SCB, `CPACR` FPU (`0xe000ed88`), ITM Trace |
 
 ### Key Subsystems Inside CORE1
 - **Hardware Init**: `CORE1_BMCSetup()`, `BMCHardwareCheck()`, `BMCInitWaveBus()`, `BMCInitERAM()`, `BMCInitDAC()`, `BMCInitUDL()`.
@@ -99,7 +98,7 @@ CORE1 is **100% unencrypted** ARM Thumb-2 code compiled with **ARM Compiler 5 (`
   - **Effects Library**: **95 MFX types** (190 `CMfx*` classes), **128 FSP DSP modules**, **8 Reverb types** (incl. `SRV2000`, `SRV2000_NONLINEAR`), **10 Chorus/Delay types** (`CE1`, `JU106`, `SDD320`, multi-tap delays), Master/Track/Rhythm Compressors & EQs.
 - **IPC (`CORE Box` & `UMDW`)**:
   - Low-level driver: `CPIPCDev` / `CPIPCDrv` (vtable @ `0x61ab21f8`), bidirectional mailboxes `CORE0 -> CORE1 (Down)` and `CORE0 <- CORE1 (Up)`.
-  - High-level protocol: `UMDW` (`CUMDWRx`, `CUMDWTx`, `CUMDWRxSysCmd`, `CUMDWRxPRMEdit`, `CMIDIToUMDW`) carrying MIDI (`NoteOn/Off`, `CC`, `PC`, `PitchBend`, `SysEx`), `RXDT` parameter edits, `Block Edit`, Mute sequences, DSP level monitor, and Test Mode requests.
+  - High-level protocol: `UMDW` (`CUMDWRx`, `CUMDWTx`, `CUMDWRxSysCmd`, `CUMDWRxPRMEdit`, `CMIDIToUMDW`) carrying MIDI, `RXDT` parameter edits, `Block Edit`, Mute sequences, DSP level monitor, and Test Mode requests.
 - **Built-in Debug Console (`CEZUtilConsole`, vtable @ `0x61aae99c`)**:
   - Full interactive engineering menu (`EZ-Console`): `Version`, `Voice Monitor`, `DSP Int`, `DSP Param`, `SND Param`, `CORE Box`, `QSPI DUMP`, `Renderer`, `User Sample Info`, `WAVE DUMP`, `DSP Probe`, `Renderer Linear PCM THRU`, `ESC11 TRUNCATE`.
 
@@ -122,10 +121,10 @@ CORE1 is **100% unencrypted** ARM Thumb-2 code compiled with **ARM Compiler 5 (`
 
 ## 5. Data Partitions (`DD003_C0C` & `DD003_C1C`) — 100% Open & Modifiable
 
-All preset banks and wave/sample metadata tables use a uniform cleartext 16-byte header (`uint16 type`, `uint16 subtype`, `uint32 hdr_size=0x10`, `uint32 data_size`, `uint32 format_ver`):
-- **`DD003_C0C` (8 MB)**: 18 files — `tone_pcmx_cmn`, `tone_pcmEx_ky022`, `tone_pcmEx_rpg68`, `tone_pcmEx_slgnd`, `tone_pcmEx_snsyn`, `tone_pcmEx_i5080`, `tn_pcmEx_dd003_0..4`, `kit_pcmx_*`, `inst_pcmx_*`, `qspi_ver_def.h`. Total: **3,881 tones** and **147 kits**.
+All preset banks and wave/sample metadata tables use a uniform cleartext 28-byte (`0x1c`) MUSE table header:
+- **`DD003_C0C` (8 MB)**: 18 files — `tone_pcmx_cmn`, `tone_pcmEx_ky022`, `tone_pcmEx_rpg68`, `tone_pcmEx_slgnd`, `tone_pcmEx_snsyn`, `tone_pcmEx_i5080`, `tn_pcmEx_dd003_0..4`, `kit_pcmx_*`, `inst_pcmx_*`, `qspi_ver_def.h`. Total: **3,881 tones**, **147 kits**, **833 drum insts**.
 - **`DD003_C1C` (4 MB)**: 16 files — `wromInfo_KY022.bin`, `spf_muse_*.bin`, `wpf_muse_*.bin`, `metronome.bin`, `tone_pcmx_test.bin`, `kit/inst_pcmx_metro.bin`.
-- Since both the outer `CRC-32` and the inner `QSPI` `uint16` checksums are completely understood, `C0C`, `C1C`, and `C1A` can be cleanly unpacked, modified, and repacked into a structurally valid `MV1_UPA_up.bin` TAR image.
+- Since both the outer `CRC-32` and the inner `QSPI` `uint16` checksums are completely understood, `C0C`, `C1C`, and `C1A` can be cleanly unpacked, modified, and repacked into a structurally valid `MV1_UPA_up.bin` TAR image (bit-exact SHA-256 verified).
 
 ---
 
@@ -133,6 +132,6 @@ All preset banks and wave/sample metadata tables use a uniform cleartext 16-byte
 
 | Approach | What You Can Achieve | Requirements / Blockers |
 |---|---|---|
-| **Level 1: Content & Preset Custom Firmware (`C0C` + `C1C`)** | Replace/inject custom ZEN-Core tones, drum kits, metronome sounds, sample/wave mappings (`SPF`/`WPF`), and unlock/swap tones from `KY022`/`RPG68`/`i5080`/`snsyn` banks. | **Ready now** — only needs a Python unpacker/repacker (QSPI + CRC-32 + TAR). Zero bootloader/encryption barriers. |
-| **Level 2: CORE1 Sound Engine Custom Firmware (`C1A`)** | Patch or extend the ZEN-Core / BMC engine directly in ARM Cortex-M code: custom DSP routing, new/modified MFX parameters, custom MIDI/SysEx (`UMDW`/`RXDT`) hooks, vocal processor tweaks, custom synthesis/FX behavior, or enabling `CEZUtilConsole` diagnostics. | **Feasible now** — `idm1.bin` and `sdram1.bin` are completely unencrypted with RTTI and exact load addresses (`0x01100000` and `0x61800000`). Requires disassembling CORE1 (e.g. Ghidra/radare2) and careful hardware recovery plan (SPI flash backup/clip) before flashing. |
-| **Level 3: Full Custom UI / Sequencer OS (CORE0 `C0A`)** | Replace or modify the Verselab MV-1 UI, sequencer, song workflow, pads, display, and SD/USB stack while **keeping stock CORE1 (`DD003_C1A`) intact** as a black-box ZEN-Core synthesizer coprocessor driven over `CORE Box` / `UMDW` IPC! | **Blocked by `C0A` bootloader/encryption** from static files alone. To run custom code on CORE0, you need hardware-level access (inspecting the MV-1 PCB for JTAG/SWD/UART headers and QSPI flash chips) to understand CORE0's CPU architecture, peripheral map, and boot process. |
+| **Tier 1: Content & Preset Custom Firmware (`C0C` + `C1C`)** | Replace/inject custom ZEN-Core tones, drum kits, metronome sounds, sample/wave mappings (`SPF`/`WPF`), and leverage hidden VA/SuperSAW/CrossMod parameters. | **Ready now** — supported by `tools/mv1_fw_tool.py` & `tools/mv1_preset_parser.py`. Zero encryption barriers. |
+| **Tier 2: CORE1 Sound Engine Custom Firmware (`C1A`)** | Patch or extend the ZEN-Core / BMC engine directly in ARM Cortex-M code: custom DSP routing, MIDI/SysEx (`UMDW`/`RXDT`) hooks to edit all 3,220 parameters, vocal processor tweaks, or `CEZUtilConsole` diagnostics. | **Feasible now** — `idm1.bin` and `sdram1.bin` are completely unencrypted with RTTI and exact load addresses (`0x01100000` and `0x61800000`). Requires hardware QSPI backup before flashing. |
+| **Tier 3: Full Custom UI / Sequencer OS (CORE0 `C0A`)** | Replace or modify the Verselab MV-1 UI, sequencer, song workflow, pads, display, and SD/USB stack while **keeping stock CORE1 (`DD003_C1A`) intact** as a ZEN-Core coprocessor driven over `CORE Box` / `UMDW` IPC. | **Blocked by `C0A` bootloader/encryption** from static files alone. Requires hardware-level PCB inspection (JTAG/SWD/UART headers & QSPI flash dump). |

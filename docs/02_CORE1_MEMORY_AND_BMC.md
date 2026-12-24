@@ -17,7 +17,16 @@ Compiler fingerprints:
 
 ---
 
-## 2. Exact CORE1 Memory Map
+## 2. Exact CORE1 Memory Map & Boot Flow
+
+```mermaid
+flowchart TD
+    RST["Reset_Handler (0x01100dd5)\nin idm1.bin (IDM 0x01100000)"] --> FPU["Enable Cortex-M FPU\nCPACR (0xe000ed88) + ITM Trace"]
+    FPU --> MAIN["Jump to __main (0x61800001)\nin sdram1.bin (SDRAM 0x61800000)"]
+    MAIN --> SCAT["__scatterload Region Table\n.data -> SRAM 0x20080000\n.bss -> SRAM 0x200853b8\nIPC RAM -> 0x40048000 (0x250 B)\nHeap Bounds -> 0x61c00000..0x61fffffc"]
+    SCAT --> BMC["CORE1_BMCSetup()\nBMCHardwareCheck() -> WaveBus -> ERAM -> DAC -> UDL"]
+    BMC --> SYNC["Check CORE0 Exists\nCORE1_DSPEnable -> Post 'CORE1 DSP Ready'"]
+```
 
 Reconstructed from the Cortex-M vector table in `idm1.bin` and the `armlink` scatter-load table in `sdram1.bin`:
 
@@ -31,12 +40,6 @@ Reconstructed from the Cortex-M vector table in `idm1.bin` and the `armlink` sca
 | **CORE1 SDRAM (Heap/RW)** | `0x61c00000` | `0x61ffffff` | 4.00 MB | Runtime heap/audio buffers (`0x61fffffc` end marker initialized by scatter-loader) |
 | **BMC / DSP / Wave Space** | `0x68000000`+ | `0x80ffffff` | — | BMC DSP register bank, Renderer control, ERAM & Wave ROM memory-mapped windows |
 | **Cortex-M SCS / Debug** | `0xe0000000` | `0xe0043fff` | — | ITM (`0xe0000e00`/`0xe0000e80`), NVIC, SysTick, `CPACR` FPU enable (`0xe000ed88`), Trace/Custom (`0xe0043000`) |
-
-### Boot Sequence (`Reset_Handler` @ `0x01100dd5`)
-1. Enables Cortex-M FPU via `CPACR` (`0xe000ed88`).
-2. Initializes ITM debug trace registers (`0xe0000e00`, `0xe0000e80`).
-3. Branches to `0x61800001` (`__main` in `sdram1.bin`), which runs `__scatterload` (copying/decompressing `.data` into `0x20080000` and zero-initializing `.bss` at `0x200853b8` and IPC RAM at `0x40048000`).
-4. Calls `CORE1_BMCSetup()`, `BMCHardwareCheck()`, `BMCInitWaveBus()`, `BMCInitERAM()`, `BMCInitDAC()`, `BMCInitUDL()`, verifies `Check CORE0 Exists`, enables DSPs (`CORE1_DSPEnable`), and posts `CORE1 DSP Ready` to CORE0.
 
 ---
 
@@ -62,17 +65,31 @@ Reconstructed from the Cortex-M vector table in `idm1.bin` and the `armlink` sca
 
 ## 4. Roland BMC (`ESC11`) Audio & DSP Pipeline
 
-Embedded verbatim inside `sdram1.bin`'s built-in `System Debug DSP Probe` utility:
+Reconstructed directly from `sdram1.bin`'s built-in `System Debug DSP Probe` utility and mixer bus definitions (`IOMD0/1/2`, `MXE/MXS/MXZ/MXM`):
 
-```
-+---+    THRU    +---+   +---+   +---+
-|   |-- (510) -->|DSP|-->|DSP|-->|DSP|
-| R |-- (511) -->| 0 |-->| 2 |-->| 4 |
-| e |            +---+   +---+   +---+
-| n |            +---+   +---+   +---+
-| d |            |DSP|   |DSP|   |DSP|--> L Ch
-|   |            | 1 |   | 3 |   | 5 |--> R Ch
-+---+            +---+   +---+   +---+
+```mermaid
+flowchart LR
+    WROM["Wave ROM\n(WAVE 000 / 001)"] --> REND["Hardware Renderer\n(PCM-EX / VA / User Samples)"]
+    USAM["User Sample RAM"] --> REND
+
+    subgraph CHAIN_A["Even DSP Bus (IOMD2 / MX2 / MX4)"]
+        DSP0["DSP 0"] --> DSP2["DSP 2"] --> DSP4["DSP 4"]
+    end
+
+    subgraph CHAIN_B["Odd DSP Bus (IOMD1 / MX3 / MX5)"]
+        DSP1["DSP 1"] --> DSP3["DSP 3"] --> DSP5["DSP 5"]
+    end
+
+    REND -->|"THRU Ch 510"| DSP0
+    REND -->|"THRU Ch 511"| DSP1
+    DSP4 --> MDSP["MDSP (Master / Mix / Limiter)"]
+    DSP5 --> MDSP
+    MDSP --> OUTL["L Ch Output (DAC)"]
+    MDSP --> OUTR["R Ch Output (DAC)"]
+
+    ERAM["ERAM\n(Delay / Reverb / Looper RAM)"] <--> CHAIN_A
+    ERAM <--> CHAIN_B
+    PDMAC["PDMAC (0x40031000)\nLLI Chain DMA"] <--> ERAM
 ```
 
 ### Hardware Blocks Controlled by CORE1

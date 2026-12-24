@@ -4,7 +4,35 @@ Because CORE0 never touches the BMC DSPs or Wave ROM directly, **understanding t
 
 ---
 
-## 1. Low-Level Hardware IPC (`CORE Box` & `CPIPCDrv`)
+## 1. Inter-Core Boot & Real-Time Control Sequence
+
+```mermaid
+sequenceDiagram
+    participant C0 as CORE0 (App1_Main)
+    participant BOX as CORE Box IPC (0x4003c000 / SRAM 0x40048000)
+    participant C1 as CORE1 (CPIPCDrv / UMDW / ZEN-Core)
+
+    Note over C1: Reset_Handler -> BMCSetup -> BMCHardwareCheck -> DSPEnable
+    C1->>BOX: Send CoreBox (Up): "CORE1 DSP Ready"
+    BOX->>C0: Notify CORE1 Ready
+
+    C0->>BOX: Send CoreBox (Down): Mute Off Sequence Request
+    BOX->>C1: IRQ21/22 -> CUMDWRxSysCmd
+    C1->>BOX: Send CoreBox (Up): "CORE1 Mute Off Sequence Done"
+
+    loop Real-Time Performance & Editing
+        C0->>BOX: UMDW MIDI (Note On/Off, CC, PC, PitchBend)
+        BOX->>C1: CMIDIRx / CMIDIToUMDW -> Voice Assign & Renderer
+        C0->>BOX: UMDW RXDT / Block Edit (SysEx Param Stream)
+        BOX->>C1: CUMDWRxPRMEdit -> Live CMUSE_PrmStm Update
+        C1-->>BOX: Optional Telemetry (DSP Level Mon / TXMIDI / Errors)
+        BOX-->>C0: Up Mailbox Notification
+    end
+```
+
+---
+
+## 2. Low-Level Hardware IPC (`CORE Box` & `CPIPCDrv`)
 
 CORE0 and CORE1 communicate via bidirectional hardware mailboxes called **`CORE Box`** (plus a dedicated **`DSP CORE Box`** for DSP diagnostics):
 
@@ -21,7 +49,7 @@ CORE0 and CORE1 communicate via bidirectional hardware mailboxes called **`CORE 
 
 ---
 
-## 2. High-Level Protocol (`UMDW` / `RXDT` / MIDI / SysEx)
+## 3. High-Level Protocol (`UMDW` / `RXDT` / MIDI / SysEx)
 
 Messages transported over `CORE Box` are decoded by Roland's **`UMDW`** (Unified MIDI/Data Wrapper) subsystem:
 
@@ -44,17 +72,17 @@ Messages transported over `CORE Box` are decoded by Roland's **`UMDW`** (Unified
    - `Mist Ctrl Dev%3d Num%3d Val%5d` (controller/hardware surface events).
 3. **System Commands (`CUMDWRxSysCmd`)**:
    - `CORE1 DSP Ready`
-   - `CORE1 Requested to start Mute On Sequence` -> `CORE1 Mute On Sequence Done`
-   - `CORE1 Requested to start Mute Off Sequence` -> `CORE1 Mute Off Sequence Done`
+   - `CORE1 Requested to start Mute On Sequence` → `CORE1 Mute On Sequence Done`
+   - `CORE1 Requested to start Mute Off Sequence` → `CORE1 Mute Off Sequence Done`
    - `CORE1 DSP Level Mon Sw: %d` (enables/disables live DSP level telemetry)
    - `CORE1 Error ID=%3d Info=%3d`
    - `Restart Sound Engine`
-   - `Test Mode Request` -> `Test Mode Reply '%c'`
+   - `Test Mode Request` → `Test Mode Reply '%c'`
    - Sync / Boot flags: `CORE0_SYNC_MODE`, `CORE1_LOAD_QSPI`, `RHY_LOAD_QSPI`, `CORE0_F8_SW`.
 
 ---
 
-## 3. Full ZEN-Core Parameter Space Inside CORE1 (3,220 Parameters!)
+## 4. Full ZEN-Core Parameter Space Inside CORE1 (3,220 Parameters)
 
 Although the MV-1's stock UI (`CORE0`) exposes only simplified macro controls, CORE1 contains **the complete ZEN-Core synthesizer & effects parameter engine**, verified by two contiguous pointer tables inside `sdram1.bin`:
 
@@ -68,7 +96,7 @@ python3 tools/mv1_core1_analyzer.py <c1a_dir> params -o zencore_params.json
 
 ---
 
-## 4. Built-in Engineering Console (`CEZUtilConsole`)
+## 5. Built-in Engineering Console (`CEZUtilConsole`)
 
 CORE1 includes a full interactive text-UI engineering console (`CEZUtilConsole`, vtable `0x61aae99c`, softkeys `F3`–`F8`) with live trace flags in SRAM (`0x2008050d`–`0x2008050f`, `0x200821f9` for `RXDTDmp`, `ASGNDmp`, `DmpNote`, `DmpCtrl`).
 

@@ -4,7 +4,33 @@ Every sound bank file inside `DD003_C0C` (Presets) and `DD003_C1C` (Wave/Sample 
 
 ---
 
-## 1. Common MUSE Table Header (28 Bytes = `0x1c`)
+## 1. Relational Data Model (`C0C` Presets → `C1C` Wave Tables → Wave ROM)
+
+```mermaid
+flowchart LR
+    subgraph C0C["DD003_C0C (CORE0 Presets)"]
+        TONE["TONE Record\nPCMX (1,432 B) / PCM-EX (1,632 B)\n4 Partials + Envs + 8 LFOs + 4 EQs"]
+        KIT["KIT Record (3,328 B)\nCommon + 6 Comps\n88 Key Slots + 88 Key EQs"]
+        INST["INST Record (216 B)\n4 WMT Velocity Layers\n+ Pitch/TVF/TVA Envs"]
+    end
+
+    subgraph C1C["DD003_C1C (CORE1 Wave Metadata)"]
+        SPF["SPF Multisample (272 B)\n16 B Name + uint16[128] Keymap"]
+        WPF["WPF Waveform (36 B)\nStart / Loop / End Addr\nRoot Key + Pitch Step"]
+    end
+
+    HW["Hardware Wave ROM\n(WAVE 000 / WAVE 001)"]
+
+    KIT -->|"inst_bank + inst_id"| INST
+    INST -->|"wave_bank + wave_num L/R"| SPF
+    TONE -->|"Partial 1..4 wave_bank + wave_num L/R"| SPF
+    SPF -->|"keymap[midi_note]"| WPF
+    WPF -->|"wrom_chip (bit 31) + start/loop/end"| HW
+```
+
+---
+
+## 2. Common MUSE Table Header (28 Bytes = `0x1c`)
 
 ```c
 struct muse_table_header {
@@ -24,7 +50,7 @@ struct muse_table_header {
 
 ---
 
-## 2. Inventory of MV-1 v1.82 Sound Banks
+## 3. Inventory of MV-1 v1.82 Sound Banks
 
 | Partition | Type | Files | Total Records | Record Size |
 |---|---|---|---:|---:|
@@ -38,7 +64,7 @@ struct muse_table_header {
 
 ---
 
-## 3. Exact Record Structures
+## 4. Exact Record Structures
 
 ### A. `WPF` — Wave Parameter Record (`36` bytes = `0x24`)
 Maps a single audio waveform stored in the internal Wave ROM (`WAVE 000` / `WAVE 001`):
