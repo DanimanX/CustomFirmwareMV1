@@ -64,6 +64,8 @@ flowchart TB
 | [docs/03_IPC_UMDW_AND_CONSOLE.md](docs/03_IPC_UMDW_AND_CONSOLE.md) | `CORE Box` (`0x4003c000`) IPC, `UMDW`/`RXDT`/SysEx protocol, 3,220 ZEN-Core parameters & `CEZUtilConsole` |
 | [docs/04_MUSE_SOUND_FORMATS.md](docs/04_MUSE_SOUND_FORMATS.md) | Byte-exact layouts for `PCMX Tone` (`0x598`), `PCM-EX Tone` (`0x660`), `KIT` (`0xd00`), `INST` (`0xd8`), `SPF` (`0x110`), `WPF` (`0x24`) |
 | [docs/05_CUSTOM_FIRMWARE_ROADMAP.md](docs/05_CUSTOM_FIRMWARE_ROADMAP.md) | 3-tier custom firmware engineering roadmap (Banks → CORE1 ZEN-Core → CORE0 OS) & brick-prevention checklist |
+| [docs/06_SYSEX_RXDT_AND_TESTMODE.md](docs/06_SYSEX_RXDT_AND_TESTMODE.md) | Complete `UMDW PRMEdit` (`0x80`–`0xFF`) & `SysCmd` (`0x0E`–`0xFE`, `Test Mode 0x60`) map + BMC DSP MMIO registers (`0x41100000`–`0x419a4000`) |
+| [docs/07_PCMEX_TONE_DEEP_MAP.md](docs/07_PCMEX_TONE_DEEP_MAP.md) | Deep byte-exact map of `PCM-EX` (`0x660`) tones including VA, SuperSAW, CrossMod, Ring, Unison & VCF models |
 
 ---
 
@@ -111,6 +113,39 @@ python3 tools/mv1_core1_analyzer.py ./work_unpacked/qspi/DD003_C1A params -o zen
 
 # Scan a Thumb function for PC-relative literal pool constants and BL call targets
 python3 tools/mv1_core1_analyzer.py ./work_unpacked/qspi/DD003_C1A func 0x61885d19 --len 0x200
+```
+
+### 4. `tools/mv1_sysex_ctrl.py` — Roland SysEx DT1/RQ1 & Internal `UMDW` Protocol Tool
+```bash
+# Print complete UMDW PRMEdit block IDs (0x80..0xFF) and SysCmd opcodes (incl. Test Mode 0x60)
+python3 tools/mv1_sysex_ctrl.py tables
+
+# Build a verified Roland DT1 SysEx message (with optional .syx export or Linux raw MIDI send)
+python3 tools/mv1_sysex_ctrl.py dt1 "18 00 20 00" "03 00" --model mv1
+```
+
+### 5. `tools/mv1_core1_patcher.py` — Safe ARMv7-M Thumb-2 Code-Cave & Hook Patcher (`DD003_C1A`)
+```bash
+# Inspect CORE1 binary bounds and 301 KB free SDRAM code-cave space
+python3 tools/mv1_core1_patcher.py info ./work_unpacked/qspi/DD003_C1A
+
+# Encode an ARMv7-M Thumb-2 BL trampoline instruction
+python3 tools/mv1_core1_patcher.py branch 0x61885d18 0x61b78400
+
+# Validate a declarative JSON patch spec without modifying files
+python3 tools/mv1_core1_patcher.py apply ./work_unpacked/qspi/DD003_C1A my_patch.json --dry-run
+```
+
+### 6. `tools/mv1_patch_editor.py` — Lossless `PCM-EX` / `PCMX` Tone JSON Editor & VA Patch Builder
+```bash
+# Dump any factory PCM-EX tone (VA / SuperSAW / CrossMod / VCF / MFX) to editable JSON
+python3 tools/mv1_patch_editor.py dump ./work_unpacked/qspi/DD003_C0C/tone_pcmEx_snsyn 0 -o jp8_str1.json
+
+# Generate a custom 4-partial SuperSAW + JUNO VA synth patch ready to inject
+python3 tools/mv1_patch_editor.py make-supersaw ./work_unpacked/qspi/DD003_C0C/tone_pcmEx_snsyn -o custom_va.json
+
+# Compile edited JSON back into a 1,632-byte PCM-EX record inside a bank (100% lossless round-trip)
+python3 tools/mv1_patch_editor.py inject ./work_unpacked/qspi/DD003_C0C/tone_pcmEx_snsyn 0 custom_va.json -o ./out_bank
 ```
 
 ### Running the Test Suite

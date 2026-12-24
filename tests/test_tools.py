@@ -15,6 +15,9 @@ sys.path.insert(0, str(ROOT / "tools"))
 import mv1_fw_tool as fw
 import mv1_preset_parser as pp
 import mv1_core1_analyzer as c1
+import mv1_sysex_ctrl as sx
+import mv1_core1_patcher as cp
+import mv1_patch_editor as pe
 
 
 class TestFirmwareTool(unittest.TestCase):
@@ -151,6 +154,68 @@ class TestLocalFirmwareIntegration(unittest.TestCase):
             # Verify MUSE parser on DD003_C0C
             c0c_tones = pp.parse_muse_file(unp / "qspi" / "DD003_C0C" / "tn_pcmEx_dd003_0")
             self.assertEqual(c0c_tones[0]["count"], 60)
+
+            # Verify 100% lossless PCM-EX tone round-trip on tone_pcmEx_snsyn
+            snsyn_path = unp / "qspi" / "DD003_C0C" / "tone_pcmEx_snsyn"
+            snsyn_raw = snsyn_path.read_bytes()
+            for idx in (0, 1, 14, 100, 1108):
+                orig = snsyn_raw[0x1C + idx * 0x660 : 0x1C + (idx + 1) * 0x660]
+                self.assertEqual(pe.encode_tone(pe.decode_tone(orig, is_pcmex=True)), orig)
+
+
+class TestSysExAndPatcher(unittest.TestCase):
+    def test_roland_sysex_dt1_checksum_and_decode(self):
+        msg = sx.build_sysex_dt1(bytes([0x18, 0x00, 0x20, 0x00]), bytes([0x03, 0x00]))
+        dec = sx.parse_sysex(msg)
+        self.assertTrue(dec["checksum_ok"])
+        self.assertEqual(dec["command"], "DT1")
+        self.assertEqual(dec["address"], "18 00 20 00")
+        self.assertEqual(dec["payload"], "03 00")
+
+    def test_thumb2_branch_roundtrip_and_dry_run_patcher(self):
+        for link, expected_mnem in [(True, "BL"), (False, "B.W")]:
+            enc = cp.encode_thumb2_branch(0x61885D18, 0x61B78400, link=link)
+            mnem, target = cp.decode_thumb2_branch(0x61885D18, enc)
+            self.assertEqual(mnem, expected_mnem)
+            self.assertEqual(target, 0x61B78400)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            (td / "idm1.bin").write_bytes(b"\x00" * 0x100)
+            sd = bytearray(b"\x00" * 0x200)
+            sd[0x10:0x14] = b"\x00\xbf\x00\xbf"  # NOP; NOP
+            (td / "sdram1.bin").write_bytes(bytes(sd))
+            spec = {
+                "code_caves": [{"name": "test_cave", "va": "0x61800200", "bytes": "70 47 00 bf"}],
+                "patches": [{
+                    "name": "hook_test",
+                    "va": "0x61800010",
+                    "expected_bytes": "00 bf 00 bf",
+                    "branch_to": "0x61800200",
+                    "link": True,
+                }],
+            }
+            rep = cp.apply_patch_spec(td, spec, dry_run=True)
+            self.assertEqual(len(rep["applied_caves"]), 1)
+            self.assertEqual(len(rep["applied_hooks"]), 1)
+            # Dry run must not modify sdram1.bin
+            self.assertEqual((td / "sdram1.bin").stat().st_size, 0x200)
+
+    def test_synthetic_pcmex_editor_roundtrip(self):
+        raw = bytearray(0x660)
+        raw[0:16] = b"Unit SuperSAW   "
+        raw[0x598] = 1
+        raw[0x599] = 4
+        raw[0x5D0] = 3  # SuperSAW
+        raw[0x5D1] = 5  # JUNO
+        raw[0x5D6] = 24  # SuperSAW Detune
+        raw[0x5DA] = 1  # VCF
+        raw[0x5DB] = 2  # -24dB
+        dec = pe.decode_tone(bytes(raw), is_pcmex=True)
+        self.assertEqual(dec["partials"][0]["pcmex"]["osc_type"], "SuperSAW")
+        self.assertEqual(dec["partials"][0]["pcmex"]["va_waveform"], "JUNO")
+        self.assertEqual(dec["partials"][0]["pcmex"]["filter_slope"], "-24dB")
+        self.assertEqual(pe.encode_tone(dec), bytes(raw))
 
 
 if __name__ == "__main__":
