@@ -1,0 +1,24 @@
+# Proprietary Roland firmware archives, binaries, and extracted dumps (NEVER commit!)
+*.zip
+*.bin
+*.rom
+*.img
+extracted/
+unpacked/
+qspi_extracted/
+dump*/
+backups/
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+.venv/
+venv/
+
+# OS / Editor files
+.DS_Store
+Thumbs.db
+*.swp
+.env
